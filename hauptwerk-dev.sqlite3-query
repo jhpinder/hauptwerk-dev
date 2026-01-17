@@ -1,0 +1,155 @@
+-- database: /Users/james/Documents/hauptwerk dev/opusthreev1-updated.HauptwerkOrganDatabase.sqlite3
+UPDATE Pipe_SoundEngine01
+SET
+  WindSupply_KeyVelocityResp_TimeToReachMaxFlowMsWithMinVel = 15.0
+WHERE
+  RankID = 5;
+
+UPDATE Pipe_SoundEngine01
+SET
+  WindSupply_KeyVelocityResp_TimeToReachMaxFlowMsWithMaxVel = 15.0
+WHERE
+  RankID = 5;
+
+UPDATE Pipe_SoundEngine01
+SET
+  WindSupply_KeyVelocityResp_InitialFlowScalingPct = 60.0
+WHERE
+  RankID = 5;
+
+UPDATE Pipe_SoundEngine01
+SET
+  WindSupply_KeyVelocityResp_InitialFlowScalingPct = 100.0
+WHERE
+  RankID != 5;
+
+SELECT
+  p.PipeID,
+  p.RankID,
+  r.Name,
+  p.WindSupply_KeyVelocityResp_TimeToReachMaxFlowMsWithMinVel,
+  p.WindSupply_KeyVelocityResp_TimeToReachMaxFlowMsWithMaxVel,
+  p.WindSupply_KeyVelocityResp_InitialFlowScalingPct
+FROM
+  Pipe_SoundEngine01 AS p
+  JOIN Rank AS r ON p.RankID = r.RankID
+WHERE
+  r.Name LIKE '%Great: Super%';
+
+UPDATE Pipe_SoundEngine01
+SET
+  WindSupply_KeyVelocityResp_TimeToReachMaxFlowMsWithMinVel = 15.0,
+  WindSupply_KeyVelocityResp_TimeToReachMaxFlowMsWithMaxVel = 15.0,
+  WindSupply_KeyVelocityResp_InitialFlowScalingPct = 60.0
+WHERE
+  RankID IN (
+    SELECT
+      RankID
+    FROM
+      Rank
+    WHERE
+      Name LIKE '%Great: Super%'
+  );
+
+INSERT INTO
+  EnclosurePipe (
+    EnclosureID,
+    PipeID,
+    FiltParamWhenClsd_OverallAttnDb,
+    FiltParamWhenClsd_MaxFreqHz,
+    FiltParamWhenClsd_MinFreqHz,
+    FiltParamWhenClsd_ExtraAttnAtMinDb,
+    FiltParamWhenOpen_MaxFreqHz,
+    FiltParamWhenOpen_MinFreqHz
+  )
+SELECT
+  20,
+  p.PipeID,
+  8,
+  1000,
+  4000,
+  10,
+  200,
+  15000
+FROM
+  Pipe_SoundEngine01 p
+WHERE
+  p.RankID IN (5, 6, 7);
+
+-- ============================================================================
+-- CONFIGURATION VARIABLES
+-- ============================================================================
+-- Logarithmic crossfade scaling based on ABSOLUTE FREQUENCY
+-- Uses logarithmic interpolation between fixed reference frequencies:
+-- 8 Hz (lowest reference) → MaxCrossfadeMs
+-- 2^14 Hz = 16384 Hz (highest reference) → MinCrossfadeMs
+-- All other frequencies interpolate logarithmically between these points
+-- 
+-- Reference behavior for 8' FLUE rank:
+--   At 8 Hz (theoretical 64' sub-bass):   30ms (max)
+--   At 65Hz (8' C1):                      ~24ms
+--   At 130Hz (8' C2):                     ~19ms
+--   At 260Hz (8' C3):                     ~15ms
+--   At 520Hz (8' C4):                     ~11ms
+--   At 1046Hz (8' C5):                    ~7ms
+--   At 16384 Hz (theoretical 1/128' top): 10ms (min)
+WITH
+  config AS (
+    SELECT
+      -- Reference frequencies for logarithmic scaling (absolute, not per-rank)
+      8.0 AS MinFreqHz_Reference, -- 8 Hz = gets MaxCrossfadeMs
+      16384.0 AS MaxFreqHz_Reference, -- 2^14 Hz = gets MinCrossfadeMs
+      -- FLUE rank crossfade times (in milliseconds)
+      3 AS MinCrossfadeMs_Flue, -- Applied at 16384 Hz
+      45 AS MaxCrossfadeMs_Flue, -- Applied at 8 Hz
+      -- REED rank crossfade times (in milliseconds)
+      60 AS MinCrossfadeMs_Reed,
+      30 AS MaxCrossfadeMs_Reed
+  ),
+  pipe_data AS (
+    -- Pre-calculate pipe frequency for efficient use in subquery
+    SELECT
+      l.LayerID,
+      p.RankID,
+      r.Name,
+      261.63 * POWER(2, (p.NormalMIDINoteNumber - 60.0) / 12.0) * (
+        p.Pitch_Tempered_RankBasePitch64ftHarmonicNum / 8.0
+      ) as FreqHz
+    FROM
+      Pipe_SoundEngine01_Layer l
+      JOIN Pipe_SoundEngine01 p ON l.PipeID = p.PipeID
+      JOIN Rank r ON p.RankID = r.RankID
+  )
+UPDATE Pipe_SoundEngine01_ReleaseSample
+SET
+  ReleaseCrossfadeLengthMs = (
+    SELECT
+      CASE
+      -- FLUE ranks: logarithmic interpolation from MaxMs at 8Hz to MinMs at 16384Hz
+        WHEN pd.Name LIKE '%FLUE%'
+        OR pd.Name LIKE '%Flue%' THEN CAST(
+          c.MaxCrossfadeMs_Flue - (c.MaxCrossfadeMs_Flue - c.MinCrossfadeMs_Flue) * (LN(pd.FreqHz) - LN(c.MinFreqHz_Reference)) / NULLIF(
+            LN(c.MaxFreqHz_Reference) - LN(c.MinFreqHz_Reference),
+            0
+          ) AS INTEGER
+        )
+        -- REED ranks: logarithmic interpolation from MaxMs at 8Hz to MinMs at 16384Hz
+        WHEN pd.Name LIKE '%REED%'
+        OR pd.Name LIKE '%Reed%' THEN CAST(
+          c.MaxCrossfadeMs_Reed - (c.MaxCrossfadeMs_Reed - c.MinCrossfadeMs_Reed) * (LN(pd.FreqHz) - LN(c.MinFreqHz_Reference)) / NULLIF(
+            LN(c.MaxFreqHz_Reference) - LN(c.MinFreqHz_Reference),
+            0
+          ) AS INTEGER
+        )
+        -- Default to FLUE settings for unclassified ranks
+        ELSE CAST(
+          c.MaxCrossfadeMs_Flue - (c.MaxCrossfadeMs_Flue - c.MinCrossfadeMs_Flue) * (LN(pd.FreqHz) - LN(c.MinFreqHz_Reference)) / NULLIF(
+            LN(c.MaxFreqHz_Reference) - LN(c.MinFreqHz_Reference),
+            0
+          ) AS INTEGER
+        )
+      END
+    FROM
+      config c
+      JOIN pipe_data pd ON pd.LayerID = Pipe_SoundEngine01_ReleaseSample.LayerID
+  );
