@@ -101,10 +101,10 @@ WITH
       16384.0 AS MaxFreqHz_Reference, -- 2^14 Hz = gets MinCrossfadeMs
       -- FLUE rank crossfade times (in milliseconds)
       3 AS MinCrossfadeMs_Flue, -- Applied at 16384 Hz
-      45 AS MaxCrossfadeMs_Flue, -- Applied at 8 Hz
+      35 AS MaxCrossfadeMs_Flue, -- Applied at 8 Hz
       -- REED rank crossfade times (in milliseconds)
-      60 AS MinCrossfadeMs_Reed,
-      30 AS MaxCrossfadeMs_Reed
+      10 AS MinCrossfadeMs_Reed,
+      40 AS MaxCrossfadeMs_Reed
   ),
   pipe_data AS (
     -- Pre-calculate pipe frequency for efficient use in subquery
