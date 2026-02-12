@@ -207,7 +207,8 @@ def process_organ_xml(xml_path: str, config: Config, dry_run: bool = False, verb
     # Write back to file if not dry run
     if not dry_run:
         # Preserve the original XML declaration and formatting
-        tree.write(xml_path, encoding='UTF-8', xml_declaration=True)
+        # Use short_empty_elements=False to preserve <Tag></Tag> format instead of <Tag />
+        tree.write(xml_path, encoding='UTF-8', xml_declaration=True, short_empty_elements=False)
         print(f"✓ File updated successfully")
     else:
         print(f"✓ Dry run complete (no changes written)")
